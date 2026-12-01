@@ -471,6 +471,37 @@ body.mresult-open .bar { display: none; }
   .intro p { font-size: 12.5px; }
 }
 
+/* ---------- 年薪 / 月薪切换 ---------- */
+.field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.field-head > label { font-size: 12px; color: var(--muted); font-weight: 500; }
+.seg {
+  display: inline-flex;
+  background: #F0F0F0;
+  border-radius: 8px;
+  padding: 2px;
+}
+.seg-btn {
+  font-size: 11.5px;
+  line-height: 1;
+  padding: 7px 10px;
+  border-radius: 6px;
+  color: #777;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+.seg-btn.on { background: #111; color: #fff; }
+@media (max-width: 860px) {
+  .field-head > label { font-size: 11px; }
+  .seg-btn { font-size: 11px; padding: 7px 9px; }
+}
+
 </style>
 </head>
 <body>
@@ -777,7 +808,7 @@ window.JOB_MODEL = (function () {
   var CONFIG = { brand: '打工人小算盘', handle: '@打工人小算盘' };
 
   var $ = function (s, root) { return (root || document).querySelector(s); };
-  var state = { values: M.defaults(), result: null, live: false };
+  var state = { values: M.defaults(), result: null, live: false, salaryMode: 'year' };
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
@@ -797,24 +828,30 @@ window.JOB_MODEL = (function () {
 
   /* ---------- 存储 ---------- */
   function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(state.values)); } catch (e) {}
+    try {
+      localStorage.setItem(KEY, JSON.stringify({ v: state.values, m: state.salaryMode }));
+    } catch (e) {}
   }
   function load() {
     try {
       var raw = localStorage.getItem(KEY);
       if (!raw) return;
       var d = JSON.parse(raw);
+      var vals = d.v || d; // 兼容旧格式（直接存 values）
       var base = M.defaults();
       Object.keys(base).forEach(function (k) {
-        if (d[k] !== undefined) base[k] = d[k];
+        if (vals[k] !== undefined) base[k] = vals[k];
       });
       state.values = base;
+      if (d.m === 'month' || d.m === 'year') state.salaryMode = d.m;
     } catch (e) {}
   }
 
   /* ---------- 渲染表单 ---------- */
   function fieldHtml(f) {
     var v = state.values[f.id];
+    var isSalary = f.id === 'salary';
+    var month = isSalary && state.salaryMode === 'month';
     var span = (f.type === 'number' && !f.full) ? 'field--half' : 'field--full';
     var h = '<div class="field ' + span + '" data-field="' + f.id + '">';
     if (f.type === 'check') {
@@ -823,7 +860,15 @@ window.JOB_MODEL = (function () {
         '<span>' + esc(f.label) + '</span></label>';
       return h + '</div>';
     }
-    h += '<label for="f-' + f.id + '">' + esc(f.label) + '</label>';
+    if (isSalary) {
+      h += '<div class="field-head"><label for="f-salary">' + (month ? '月薪（税前）' : '年薪总包') + '</label>' +
+        '<div class="seg" role="group" aria-label="工资单位">' +
+        '<button type="button" class="seg-btn' + (month ? '' : ' on') + '" data-mode="year">按年薪</button>' +
+        '<button type="button" class="seg-btn' + (month ? ' on' : '') + '" data-mode="month">按月薪</button>' +
+        '</div></div>';
+    } else {
+      h += '<label for="f-' + f.id + '">' + esc(f.label) + '</label>';
+    }
     if (f.type === 'select') {
       h += '<select id="f-' + f.id + '" data-id="' + f.id + '">';
       f.options.forEach(function (o) {
@@ -831,10 +876,16 @@ window.JOB_MODEL = (function () {
       });
       h += '</select>';
     } else {
+      var val = isSalary && month ? Math.round(v / 12) : v;
+      var min = isSalary && month ? 0 : f.min;
+      var max = isSalary && month ? 1000000 : f.max;
+      var step = isSalary && month ? 100 : f.step;
+      var unit = isSalary ? (month ? '元 / 月' : '元 / 年') : f.unit;
+      var ph = isSalary ? (month ? '例如 20000' : '例如 240000') : f.placeholder;
       h += '<div class="input-wrap"><input id="f-' + f.id + '" data-id="' + f.id + '" type="number"' +
-        ' inputmode="decimal" min="' + f.min + '" max="' + f.max + '" step="' + f.step + '"' +
-        ' value="' + v + '"' + (f.placeholder ? ' placeholder="' + esc(f.placeholder) + '"' : '') + '>' +
-        (f.unit ? '<span class="unit">' + f.unit + '</span>' : '') + '</div>';
+        ' inputmode="decimal" min="' + min + '" max="' + max + '" step="' + step + '"' +
+        ' value="' + val + '"' + (ph ? ' placeholder="' + esc(ph) + '"' : '') + '>' +
+        (unit ? '<span class="unit">' + unit + '</span>' : '') + '</div>';
     }
     return h + '</div>';
   }
@@ -850,8 +901,15 @@ window.JOB_MODEL = (function () {
     });
     $('#formCol').innerHTML = html;
 
-    $('#formCol').addEventListener('input', onInput);
-    $('#formCol').addEventListener('change', onInput);
+    document.querySelectorAll('.seg-btn').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var mode = b.getAttribute('data-mode');
+        if (mode === state.salaryMode) return;
+        state.salaryMode = mode;
+        save();
+        renderForm();
+      });
+    });
   }
 
   function onInput(e) {
@@ -863,7 +921,8 @@ window.JOB_MODEL = (function () {
       el.closest('.check').classList.toggle('on', el.checked);
     } else if (el.type === 'number') {
       var n = parseFloat(el.value);
-      state.values[id] = isNaN(n) ? 0 : n;
+      if (isNaN(n)) n = 0;
+      state.values[id] = (id === 'salary' && state.salaryMode === 'month') ? n * 12 : n;
     } else {
       state.values[id] = el.value;
     }
@@ -1114,6 +1173,8 @@ window.JOB_MODEL = (function () {
   function init() {
     load();
     renderForm();
+    $('#formCol').addEventListener('input', onInput);
+    $('#formCol').addEventListener('change', onInput);
     $('#footBrand').textContent = CONFIG.brand;
     $('#calcBtn').addEventListener('click', function () { runCalc(false); });
     var mclose = $('#mclose');
